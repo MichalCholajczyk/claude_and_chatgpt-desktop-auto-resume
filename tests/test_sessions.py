@@ -23,6 +23,14 @@ LIMIT_CARD = (("Session limit reached", "TextControl"),
               ("Try again after your session limit resets.", "TextControl"),
               ("View details", "ButtonControl"), ("Try again", "ButtonControl"),
               ("Show message actions", "ButtonControl"))
+# Claude 4.29 names the window in the headline (8.12, after its reset).
+FIVE_HOUR_CARD = (("5-hour limit reached", "TextControl"),
+                  ("Your limit has reset. Try again to continue.", "TextControl"),
+                  ("Try again", "ButtonControl"), ("Show message actions", "ButtonControl"))
+# A nested session's report, as Claude 4.29 shows it in the conversation that started it.
+NESTED_REPORT = (("Message from nested session", "TextControl"),
+                 ("Przepis ręczny", "ButtonControl"),
+                 ("Message from nested session Przepis ręczny", "ButtonControl"))
 
 
 def node(name="", kind="GroupControl", parent=None):
@@ -273,6 +281,35 @@ class SessionTests(unittest.TestCase):
         feed = next(n for n in p.root.walk() if n.name == "Chat messages")
         node("Use the up and down arrow keys to move between messages.", "TextControl", node(parent=feed))
         self.assertEqual(final_limit_card(p, app.parse_reset_time), (True, None))
+
+    def test_five_hour_limit_card_is_a_limit(self):
+        # 8.12: the main conversation stayed blocked all night under this card.
+        p = pane()
+        message(p, 1, ("You said: implement the spec", "TextControl"))
+        message(p, 2, *FIVE_HOUR_CARD)
+        self.assertTrue(signals(p, app.detect_limit_banner)["limit"])
+
+    def test_nested_reports_after_the_card_leave_it_in_force(self):
+        # 8.12: a nested session reported back while its parent was blocked; the report
+        # waits under the card for the next turn.
+        p = pane()
+        message(p, 1, ("You said: implement the spec", "TextControl"))
+        message(p, 2, *LIMIT_CARD)
+        message(p, 3, *NESTED_REPORT)
+        message(p, 4, ("Received 2 messages", "TextControl"), ("Received 2 messages", "ButtonControl"),
+                *NESTED_REPORT, *NESTED_REPORT)
+        self.assertTrue(signals(p, app.detect_limit_banner)["limit"])
+
+    def test_reply_after_a_nested_report_makes_the_card_history(self):
+        p = pane()
+        message(p, 1, *LIMIT_CARD)
+        message(p, 2, *NESTED_REPORT)
+        message(p, 3, ("All five branches merged.", "TextControl"))
+        self.assertFalse(signals(p, app.detect_limit_banner)["limit"])
+        q = pane()      # a reply that only mentions a report is no report
+        message(q, 1, *LIMIT_CARD)
+        message(q, 2, *NESTED_REPORT, ("Merged the branch it reported.", "TextControl"))
+        self.assertFalse(signals(q, app.detect_limit_banner)["limit"])
 
     def test_limit_card_before_newer_messages_is_history(self):
         p = pane()

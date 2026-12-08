@@ -19,7 +19,7 @@ Windows-desktop counterpart of the Linux terminal tool `claude-auto-retry`.
 
 ## What it does
 
-- **Resumes after a limit.** It spots Claude's *"Session limit reached"* card or
+- **Resumes after a limit.** It spots Claude's *"5-hour limit reached"* (or *"Session limit reached"*) card or
   *"Usage limit reached"* strip and ChatGPT's *"You've hit your usage limit"*, finds the
   reset time and, a minute after the reset, sends your message (or clicks **Try again**).
 - **Watches many conversations**, split views included, each with its own timer.

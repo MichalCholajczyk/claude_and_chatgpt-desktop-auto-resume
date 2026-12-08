@@ -38,10 +38,14 @@ API_ERROR = re.compile(
     r"Something went wrong|An error occurred|Network error|"
     r"Connection error|Request timed out|Serwer jest przeciążony|Błąd API)", re.I)
 PERMANENT_ERROR = re.compile(r"\b(?:400|401|402|403|404|413|authentication_error|permission_error|billing_error|invalid_request_error)\b", re.I)
-# Headline of Claude Code's limit card. Spend and credit cards are excluded:
-# they do not clear on a usage reset, so resuming there cannot help.
-LIMIT_HEADLINE = re.compile(r"(?:usage|session|weekly|(?:claude\s+)?(?:opus|sonnet|haiku|fable)"
+# Headline of Claude Code's limit card ("5-hour limit reached" in 4.29, 8.12). Spend and
+# credit cards are excluded: they do not clear on a usage reset, so resuming there cannot help.
+LIMIT_HEADLINE = re.compile(r"(?:usage|session|weekly|5-hour|(?:claude\s+)?(?:opus|sonnet|haiku|fable)"
                             r"(?:\s[\d.]+)?)\s+limit\s+reached", re.I)
+# A nested session's report in the conversation that started it (4.29): "Message from nested
+# session", a button with the session's title and one with both; several as "Received 2 messages".
+NESTED_REPORT = "Message from nested session"
+RECEIVED = re.compile(r"^Received \d+ messages?$")
 CARD_ACTIONS = {"try again", "view details", "hide details"}
 STOP_LABELS = {"stop", "stop response", "stop generating", "zatrzymaj"}
 # The sidebar button that starts a conversation, and how long its title may take.
@@ -516,15 +520,27 @@ def session_offer_in(pane):
                 fingerprint=hashlib.sha256(identity.encode()).hexdigest())
 
 
+def nested_report(entry):
+    """True for a transcript entry that holds nothing but nested sessions' reports."""
+    names = [n.name.strip() for n in entry.walk() if n is not entry and n.name.strip()]
+    titles = {name[len(NESTED_REPORT):].strip() for name in names if name.startswith(NESTED_REPORT + " ")}
+    return bool(titles) and all(name in titles or name.startswith((NESTED_REPORT, "Show message actions"))
+                                or RECEIVED.match(name) for name in names)
+
+
 def final_limit_card(pane, parse):
     """Claude Code ends a blocked conversation with a card in the transcript:
     "Session limit reached" / "Try again after your session limit resets." /
     View details / Try again (older cards collapse to a "Session limit reached"
-    button). Only the transcript's last entry counts: earlier cards stay after a resume,
+    button; 4.29: "5-hour limit reached" / "Your limit has reset. Try again to continue." /
+    Try again). Only the transcript's last entry counts: earlier cards stay after a resume,
     and after "Try again" the retried work follows the card without a message of yours.
+    Reports of nested sessions don't count: they wait under the card for the next turn (8.12).
     Returns (found, reset_or_None)."""
     turn = live_turn(pane)
     entries = [e for e in (turn.children if turn is not None else ()) if any(n.name.strip() for n in e.walk())]
+    while entries and nested_report(entries[-1]):
+        entries.pop()
     if not entries:
         return False, None
     nodes = list(entries[-1].walk())       # never your message: the turn begins after it
