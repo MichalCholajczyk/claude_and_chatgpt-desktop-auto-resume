@@ -31,6 +31,8 @@ Windows-desktop counterpart of the Linux terminal tool `claude-auto-retry`.
   prompts, accept the next step, start suggested sessions, and hand the work over to a
   new conversation when the context fills up.
 - **Claude and ChatGPT side by side.** The two take turns at the keyboard.
+- **Tells you about a new version** when it starts, shows what it brings and installs it
+  in one click.
 
 ---
 
@@ -65,6 +67,24 @@ py app/launcher.py                 # the picker
 py app/claude_auto_continue.py     # Claude Auto-Resume
 py app/chatgpt_auto_continue.py    # ChatGPT Auto-Resume
 ```
+
+---
+
+## Updates
+
+When its window opens, the tool asks GitHub whether a newer version is out (a release
+or a tag). If one is, a window shows what it brings, with two buttons:
+
+- **Update now** installs it and starts the tool again, so it waits until you stop
+  watching. A copy made with `git clone` updates with git, which refuses rather than
+  overwrite changes of your own. A copy from a ZIP downloads the new version's ZIP and
+  puts its files over the old ones. Your settings and logs stay either way. If the new
+  version doesn't start, the window says why: start it with `Main.bat`.
+- **Later** closes the window; the next start asks again.
+
+If the update can't be done, the window says why and opens the release page, so you can
+download it yourself. Without internet nothing is shown, only a line in the log. Started
+together from the picker, only Claude's window asks.
 
 ---
 
@@ -269,8 +289,10 @@ does.
 
 ## Privacy
 
-Everything runs on your PC: no API key and no online service of its own. Messages you
-send through Claude or ChatGPT are handled by them as usual. The tool takes no
+Everything runs on your PC: no API key and no online service of its own. The one thing
+it fetches itself is the list of its own versions on GitHub, when it starts (see
+[Updates](#updates)). Messages you send through Claude or ChatGPT are handled by them as
+usual. The tool takes no
 screenshots and saves no conversations. The log holds chat titles and what the tool did;
 the settings file holds your settings and messages, not which chats you checked.
 
@@ -301,6 +323,11 @@ wrap-up copies Claude's own summary into the project's `.handover` folder.
   settings and safety checks; only reading the app differs (`chatgpt_automation.py`).
 - **The log in two languages** (`strings.py`). Each line keeps its translation key, so the
   window can show it again in the other language.
+- **New versions** (`updater.py`). Version numbers compare like decimals, as all the tags
+  so far do: 0.42069 < 0.7 < 0.7.1, so 0.10 would come before 0.9. A git copy is up to
+  date when the newest tag's commit is in its history. A ZIP copy goes by
+  `installed_version.txt`, which an update writes, and otherwise by `VERSION` in
+  `claude_auto_continue.py`.
 
 ---
 

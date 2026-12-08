@@ -736,6 +736,48 @@ STRINGS["pl"].update({
     "handover_wrapup_busy": "Handover z wrap-upu wstrzymany: rozmowa znów pracuje",
 })
 
+# --- a newer version on GitHub (8.12) -------------------------------------------
+STRINGS["en"].update({
+    "dlg_update_title": "New version of Auto-Resume",
+    "dlg_update_headline": "Auto-Resume {new} is out — you have {have}.",
+    "dlg_update_notes": "What’s new:",
+    "dlg_update_no_notes": "This version comes without a description.",
+    "btn_update_later": "Later",
+    "btn_update_now": "Update now",
+    "dlg_update_working": "Updating… the program starts again by itself.",
+    "dlg_update_stop_first": ("Stop watching first: the update starts the program again, and the new one "
+                              "opens with watching off."),
+    "dlg_update_failed": ("Couldn’t update: {why}\n"
+                          "The release page is open in your browser: you can download the new version there."),
+    "dlg_update_other_open": ("Updated to {new}. Also open: {others}. A window started before this update "
+                              "still runs the old version: close it and start it again."),
+    "dlg_update_no_start": ("Updated to {new}, but the program doesn’t start again: {why}\n"
+                            "Start it with Main.bat, which installs what it needs."),
+    "log_update_check_failed": "Couldn’t check GitHub for a new version: {why}",
+    "log_update_failed": "Couldn’t update to {new}: {why}",
+    "log_update_no_start": "Updated to {new}, but the program doesn’t start again: {why}",
+})
+STRINGS["pl"].update({
+    "dlg_update_title": "Nowa wersja Auto-Resume",
+    "dlg_update_headline": "Jest nowa wersja Auto-Resume: {new} (masz {have}).",
+    "dlg_update_notes": "Co nowego:",
+    "dlg_update_no_notes": "Ta wersja nie ma opisu.",
+    "btn_update_later": "Później",
+    "btn_update_now": "Aktualizuj teraz",
+    "dlg_update_working": "Aktualizuję… program sam uruchomi się ponownie.",
+    "dlg_update_stop_first": ("Najpierw zatrzymaj czuwanie: aktualizacja uruchamia program od nowa, a nowy "
+                              "startuje z wyłączonym czuwaniem."),
+    "dlg_update_failed": ("Nie udało się zaktualizować: {why}\n"
+                          "Strona wydania otworzyła się w przeglądarce: możesz pobrać nową wersję stamtąd."),
+    "dlg_update_other_open": ("Zaktualizowano do {new}. Otwarte są też: {others}. Okno uruchomione przed tą "
+                              "aktualizacją działa jeszcze w starej wersji: zamknij je i uruchom ponownie."),
+    "dlg_update_no_start": ("Zaktualizowano do {new}, ale program nie uruchamia się ponownie: {why}\n"
+                            "Uruchom go przez Main.bat, który doinstaluje, czego potrzeba."),
+    "log_update_check_failed": "Nie udało się sprawdzić nowej wersji na GitHubie: {why}",
+    "log_update_failed": "Nie udało się zaktualizować do {new}: {why}",
+    "log_update_no_start": "Zaktualizowano do {new}, ale program nie uruchamia się ponownie: {why}",
+})
+
 # --- the log -------------------------------------------------------------------
 # Every line of the log is this template, so a line can be shown again in the other language.
 STRINGS["en"]["log_line"] = STRINGS["pl"]["log_line"] = "[{stamp}] {msg}"

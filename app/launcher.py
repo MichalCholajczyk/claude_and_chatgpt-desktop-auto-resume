@@ -113,6 +113,25 @@ def running_window(script):
     return ctypes.windll.user32.FindWindowW("TkTopLevel", TITLES[script])
 
 
+def open_windows():
+    """(hwnd, title) of every open Auto-Resume window: Claude's and ChatGPT's, any copy."""
+    user32 = ctypes.windll.user32
+    found = []
+
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.wintypes.HWND, ctypes.wintypes.LPARAM)
+    def visit(hwnd, _):
+        cls, title = ctypes.create_unicode_buffer(64), ctypes.create_unicode_buffer(256)
+        user32.GetClassNameW(hwnd, cls, 64)
+        if cls.value == "TkTopLevel":
+            user32.GetWindowTextW(hwnd, title, 256)
+            if title.value in TITLES.values():
+                found.append((hwnd, title.value))
+        return True
+
+    user32.EnumWindows(visit, 0)
+    return found
+
+
 def bring_forward(hwnd):
     user32 = ctypes.windll.user32
     if user32.IsIconic(hwnd):
@@ -123,16 +142,19 @@ def bring_forward(hwnd):
 def launch_tile(tile):
     """Start the tile's program(s); one that is already open is brought forward instead,
     so a second click never opens a second copy watching the same window. Both at once:
-    Claude on the left, ChatGPT on the right."""
+    Claude on the left, ChatGPT on the right, and only Claude's window looks for a new version."""
     scripts = tile["scripts"]
     places = side_by_side(work_area()) if len(scripts) > 1 else (None,)
     started = []
-    for script, place in zip(scripts, places):
+    for index, (script, place) in enumerate(zip(scripts, places)):
         hwnd = running_window(script)
         if hwnd:
             bring_forward(hwnd)
         else:
-            started.append(launch(script, ("--geometry", place) if place else ()))
+            args = ("--geometry", place) if place else ()
+            if index:
+                args += ("--no-update-check",)
+            started.append(launch(script, args))
     return started
 
 

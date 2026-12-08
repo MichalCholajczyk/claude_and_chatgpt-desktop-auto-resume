@@ -25,8 +25,10 @@ import sys
 import threading
 import time
 import tkinter as tk
+import webbrowser
 from tkinter import messagebox, ttk
 sys.modules.setdefault("claude_auto_continue", sys.modules[__name__])
+import updater
 from handover import parse_threshold
 from input_guard import InputGuard
 from input_lock import input_lock, worker_cancelled
@@ -1051,6 +1053,7 @@ class App(tk.Tk):
                 "auto_next_step", "auto_sessions", "pause_on_foreign_input", "handover_enabled")
     WRAPUP_MESSAGE = True        # Claude Code can wrap up at the limit; it gets a text of its own
     LOG_KEEP = 2000              # log lines the window keeps (and shows again after a language switch)
+    updating = False             # a new version is being installed: nothing closes meanwhile
 
     def __init__(self):
         super().__init__()
@@ -2071,6 +2074,12 @@ class App(tk.Tk):
                 winsound.MessageBeep()
             except Exception:
                 pass
+        elif kind == "update":                   # a newer version is on GitHub
+            self._offer_update(*data)
+        elif kind == "updated":                  # ...and how installing it went
+            self._update_finished(data)
+        elif kind == "no_restart":               # installed, but the new version doesn't start
+            self._cannot_restart(data)
 
     # --------------------------------------------------------------------- log
     def _insert_log_line(self, line, level):
@@ -2239,10 +2248,149 @@ class App(tk.Tk):
             frac = max(0.0, min(1.0, done / total))
         self.progress.coords(self.progress_fill, 0, 0, int(width * frac), 4)
 
+    # ----------------------------------------------------------- a new version
+    def _check_for_update(self):
+        threading.Thread(target=self._look_for_update, daemon=True).start()
+
+    def _look_for_update(self):
+        """In the background as the window opens: is GitHub's newest version newer than
+        this copy? When it can't tell (offline, GitHub's limit), nothing but a log line."""
+        try:
+            found = updater.check(ROOT_DIR, VERSION)
+        except Exception as exc:               # offline, GitHub's limit, an answer of another shape
+            self.worker.log("log_update_check_failed", why=str(exc) or type(exc).__name__)
+            return
+        if found:
+            self.out_queue.put(("update", found))
+
+    def _offer_update(self, newest, have):
+        """What the newer version brings, with Later and Update now. Later only closes it:
+        the next start asks again."""
+        t = THEME
+        top = tk.Toplevel(self)
+        top.title(self._T("dlg_update_title"))
+        top.configure(bg=t["panel"])
+        top.transient(self)
+        headline = tk.Label(top, text=self._T("dlg_update_headline", new=newest["tag"], have=have),
+                            bg=t["panel"], fg=t["text"], anchor="w", justify="left", wraplength=640,
+                            font=(self.font_ui, 12, "bold"))
+        headline.pack(fill="x", padx=14, pady=(14, 0))
+        tk.Label(top, text=self._T("dlg_update_notes"), bg=t["panel"], fg=t["muted"], anchor="w",
+                 font=(self.font_ui, 9)).pack(fill="x", padx=14, pady=(12, 2))
+        box = tk.Frame(top, bg=t["panel"])
+        box.pack(fill="both", expand=True, padx=14)
+        notes = tk.Text(box, height=12, width=78, wrap="word", font=(self.font_ui, 10),
+                        bg=t["log_bg"], fg=t["text"], relief="flat", padx=8, pady=6)
+        bar = ttk.Scrollbar(box, orient="vertical", command=notes.yview)
+        notes.configure(yscrollcommand=bar.set)
+        notes.insert("1.0", newest["notes"] or self._T("dlg_update_no_notes"))
+        notes.configure(state="disabled")
+        notes.pack(side="left", fill="both", expand=True)
+        bar.pack(side="right", fill="y")
+        status = tk.Label(top, text="", bg=t["panel"], fg=t["muted"], anchor="w", justify="left",
+                          wraplength=640, font=(self.font_ui, 9))
+        status.pack(fill="x", padx=14, pady=(8, 0))
+        row = tk.Frame(top, bg=t["panel"])
+        row.pack(fill="x", padx=14, pady=12)
+        later = ttk.Button(row, text=self._T("btn_update_later"), command=self._close_update_dialog)
+        later.pack(side="left")
+        now = ttk.Button(row, text=self._T("btn_update_now"), style="Primary.TButton", command=self._update_now)
+        now.pack(side="right")
+        top.bind("<Escape>", lambda _e: self._close_update_dialog())
+        top.protocol("WM_DELETE_WINDOW", self._close_update_dialog)
+        self.update_dialog = dict(top=top, headline=headline, notes=notes, status=status, later=later, now=now,
+                                  newest=newest)
+        # Over this window, like the handover messages.
+        top.update_idletasks()
+        x = self.winfo_rootx() + max(0, (self.winfo_width() - top.winfo_reqwidth()) // 2)
+        top.geometry(f"+{max(0, x)}+{max(0, self.winfo_rooty() + 60)}")
+        enable_dark_titlebar(top)
+        # No keyboard focus on a button: it opens unasked, and a space would update.
+
+    def _close_update_dialog(self):
+        """Later, Escape and the dialog's X; not while it updates, which ends in a restart."""
+        if not self.updating:
+            self.update_dialog["top"].destroy()
+
+    def _update_now(self):
+        dialog = self.update_dialog
+        if self.state_info.get("state", "IDLE") != "IDLE":
+            # The restart would end the watch, and the new window opens with watching off.
+            dialog["status"].configure(text=self._T("dlg_update_stop_first"), fg=THEME["amber"])
+            return
+        self.updating = True
+        for button in ("now", "later"):
+            dialog[button].configure(state="disabled")
+        dialog["status"].configure(text=self._T("dlg_update_working"), fg=THEME["muted"])
+        threading.Thread(target=self._install_update, args=(dialog["newest"],), daemon=True).start()
+
+    def _install_update(self, newest):
+        """In the background: install it, try that the new version starts, then tell the
+        window how it went."""
+        try:
+            updater.update(ROOT_DIR, newest)
+        except Exception as exc:               # UpdateError says why; nothing may leave the dialog waiting
+            why = str(exc) or type(exc).__name__
+            self.worker.log("log_update_failed", "bad", new=newest["tag"], why=why)
+            self.out_queue.put(("updated", why))
+            return
+        why_not = updater.can_start(os.path.splitext(os.path.basename(sys.argv[0]))[0], APP_DIR)
+        self.out_queue.put(("no_restart", why_not) if why_not else ("updated", None))
+
+    def _update_finished(self, why):
+        """Installed: start again on the new version. Not installed: say why and open the
+        release page, to download it from there."""
+        self.updating = False
+        dialog = self.update_dialog
+        if why is None:
+            self._restart(dialog["newest"]["tag"])
+            return
+        if dialog["top"].winfo_exists():
+            dialog["status"].configure(text=self._T("dlg_update_failed", why=short_reason(why)), fg=THEME["red"])
+            dialog["later"].configure(state="normal")
+        webbrowser.open(dialog["newest"]["url"])
+
+    def _cannot_restart(self, why):
+        """Installed, but the new version doesn't start (or can't be started): this window
+        stays, and says how to start it."""
+        self.updating = False
+        dialog = self.update_dialog
+        self.worker.log("log_update_no_start", "bad", new=dialog["newest"]["tag"], why=why)
+        if dialog["top"].winfo_exists():
+            dialog["status"].configure(text=self._T("dlg_update_no_start", new=dialog["newest"]["tag"],
+                                                    why=short_reason(why)), fg=THEME["red"])
+            dialog["later"].configure(state="normal")
+
+    def _restart(self, new):
+        """Start this program again with the same arguments, so it runs the new version. Other
+        Auto-Resume windows (the other program, or a second copy of this one) may still run the
+        old one: name them first."""
+        import launcher
+        own = user32.GetParent(self.winfo_id())         # the frame Windows knows this window by
+        others = sorted({title for hwnd, title in launcher.open_windows() if hwnd != own})
+        if others:
+            messagebox.showinfo(self._T("dlg_update_title"),
+                                self._T("dlg_update_other_open", new=new, others=", ".join(others)), parent=self)
+        try:
+            launcher.launch(os.path.abspath(sys.argv[0]), sys.argv[1:])
+        except OSError as exc:
+            self._cannot_restart(str(exc))
+            return
+        self._on_close()
+
     def _on_close(self):
+        if self.updating:                      # a ZIP copied halfway would leave old and new files mixed
+            return
         self.worker.shutdown()
         allow_sleep()
         self.destroy()
+
+
+def short_reason(why):
+    """A few lines of a long reason (git can list hundreds of files), so a dialog keeps its
+    buttons on the screen; the log keeps all of it."""
+    short = "\n".join(why.splitlines()[:6])[:400]
+    return short if short == why else short.rstrip() + " …"
 
 
 def window_geometry(argv):
@@ -2262,10 +2410,13 @@ def main(app_class=None, argv=None):
         ctypes.windll.shcore.SetProcessDpiAwareness(2)
     except Exception:
         pass
+    args = sys.argv[1:] if argv is None else argv
     app = (app_class or App)()
-    geometry = window_geometry(sys.argv[1:] if argv is None else argv)
+    geometry = window_geometry(args)
     if geometry:
         app.geometry(geometry)
+    if "--no-update-check" not in args:        # the launcher gives it to ChatGPT's window beside Claude's
+        app.after(1000, app._check_for_update)
     app.mainloop()
 
 

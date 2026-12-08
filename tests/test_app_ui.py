@@ -670,5 +670,208 @@ class VersionTests(Windowed, unittest.TestCase):
                 self.assertEqual(labels[1].pack_info()["side"], "left")
 
 
+class UpdateDialogTests(Windowed, unittest.TestCase):
+    """A newer version on GitHub: the window says so when it opens, shows what the release
+    brings and installs it on request (8.12)."""
+    NEWEST = dict(tag="v.0.7.1", sha="d5bc0143496b8dbc9de9ce4476ad295adb01bd8b",
+                  url="https://github.com/MichalCholajczyk/claude_and_chatgpt-desktop-auto-resume/releases/tag/v.0.7.1",
+                  notes="Changelog:\n- Fixed: ChatGPT conversations are resumed after the usage limit again.")
+
+    def offered(self, cls=app.App):
+        ui = self.open(cls)
+        ui._handle_event("update", (self.NEWEST, "v.0.7"))
+        return ui
+
+    @staticmethod
+    def events(ui):
+        found = []
+        while not ui.out_queue.empty():
+            found.append(ui.out_queue.get_nowait())
+        return found
+
+    def test_the_check_offers_a_newer_version_or_logs_why_it_could_not(self):
+        ui = self.open(app.App)
+        with patch.object(app.updater, "check", return_value=(self.NEWEST, "v.0.7")) as check:
+            ui._look_for_update()
+        check.assert_called_once_with(app.ROOT_DIR, app.VERSION)
+        self.assertEqual(self.events(ui), [("update", (self.NEWEST, "v.0.7"))])
+        with patch.object(app.updater, "check", return_value=None):
+            ui._look_for_update()
+        self.assertEqual(self.events(ui), [])
+        with patch.object(app.updater, "check", side_effect=OSError("[Errno 11001] getaddrinfo failed")):
+            ui._look_for_update()
+        events = self.events(ui)
+        self.assertEqual([kind for kind, _ in events], ["log"])
+        self.assertIn("getaddrinfo failed", events[0][1][0])
+
+    def test_update_dialog_shows_the_notes_and_later_closes_it(self):
+        dialog = self.offered().update_dialog
+        self.assertEqual(dialog["headline"].cget("text"), "Auto-Resume v.0.7.1 is out — you have v.0.7.")
+        self.assertEqual(dialog["notes"].get("1.0", "end-1c"), self.NEWEST["notes"])
+        self.assertEqual(str(dialog["notes"].cget("state")), "disabled")
+        self.assertEqual([dialog["later"].cget("text"), dialog["now"].cget("text")], ["Later", "Update now"])
+        dialog["later"].invoke()
+        self.assertFalse(dialog["top"].winfo_exists())
+
+    def test_update_now_installs_in_the_background_and_reports_back(self):
+        ui = self.offered()
+        with patch.object(app.threading, "Thread") as thread:
+            ui.update_dialog["now"].invoke()
+        thread.assert_called_once_with(target=ui._install_update, args=(self.NEWEST,), daemon=True)
+        thread.return_value.start.assert_called_once_with()
+        self.assertTrue(ui.update_dialog["now"].instate(["disabled"]))
+        self.assertTrue(ui.update_dialog["later"].instate(["disabled"]))
+        with patch.object(app.updater, "update") as update, \
+                patch.object(app.updater, "can_start", return_value=None) as starts, \
+                patch.object(app.sys, "argv", [os.path.join("C:\\", "AR", "app", "chatgpt_auto_continue.py")]):
+            ui._install_update(self.NEWEST)
+        update.assert_called_once_with(app.ROOT_DIR, self.NEWEST)
+        starts.assert_called_once_with("chatgpt_auto_continue", app.APP_DIR)
+        self.assertEqual(self.events(ui), [("updated", None)])
+        # Installed, but the new version doesn't start (say a package it needs is missing).
+        with patch.object(app.updater, "update"), \
+                patch.object(app.updater, "can_start", return_value="ModuleNotFoundError: No module named 'foo'"):
+            ui._install_update(self.NEWEST)
+        self.assertEqual(self.events(ui), [("no_restart", "ModuleNotFoundError: No module named 'foo'")])
+        with patch.object(app.updater, "update", side_effect=app.updater.UpdateError("git refused")):
+            ui._install_update(self.NEWEST)
+        events = self.events(ui)
+        self.assertEqual(events[-1], ("updated", "git refused"))
+        self.assertIn("git refused", events[0][1][0])          # and a line in the log
+
+    def test_a_successful_update_starts_the_program_again(self):
+        for cls in (app.App, gpt.ChatGPTApp):
+            with self.subTest(cls=cls.__name__):
+                ui = self.offered(cls)
+                own = app.user32.GetParent(ui.winfo_id())
+                script = os.path.join("C:\\", "AR", "app", "claude_auto_continue.py")
+                with patch("launcher.open_windows", return_value=[(own, cls.TITLE)]), \
+                        patch("launcher.launch") as launch, patch.object(ui, "_on_close") as close, \
+                        patch.object(app.messagebox, "showinfo") as info, \
+                        patch.object(app.sys, "argv", [script, "--geometry", "+0+0"]):
+                    ui._handle_event("updated", None)
+                info.assert_not_called()
+                launch.assert_called_once_with(script, ["--geometry", "+0+0"])
+                close.assert_called_once_with()
+                # Other Auto-Resume windows (the other program, or a second copy of this one) may
+                # still run the old version: name them all first.
+                windows = [(own, cls.TITLE), (77, "ChatGPT Auto-Resume"), (78, "Claude Auto-Resume")]
+                with patch("launcher.open_windows", return_value=windows), patch("launcher.launch"), \
+                        patch.object(ui, "_on_close"), patch.object(app.messagebox, "showinfo") as info:
+                    ui._handle_event("updated", None)
+                text = info.call_args.args[1]
+                for name in ("v.0.7.1", "ChatGPT Auto-Resume", "Claude Auto-Resume"):
+                    self.assertIn(name, text)
+
+    def test_a_restart_that_fails_keeps_this_window_and_says_why(self):
+        ui = self.offered()
+        with patch("launcher.open_windows", return_value=[]), \
+                patch("launcher.launch", side_effect=OSError("[WinError 2] pythonw.exe not found")), \
+                patch.object(ui, "_on_close") as close:
+            ui._handle_event("updated", None)
+        close.assert_not_called()
+        self.assertIn("pythonw.exe not found", ui.update_dialog["status"].cget("text"))
+        self.assertIn("Main.bat", ui.update_dialog["status"].cget("text"))
+        self.assertTrue(ui.update_dialog["later"].instate(["!disabled"]))
+
+    def test_a_new_version_that_does_not_start_keeps_this_window(self):
+        ui = self.offered()
+        with patch("launcher.launch") as launch, patch.object(ui, "_on_close") as close:
+            ui._handle_event("no_restart", "ModuleNotFoundError: No module named 'foo'")
+        launch.assert_not_called()
+        close.assert_not_called()
+        status = ui.update_dialog["status"].cget("text")
+        self.assertIn("No module named 'foo'", status)
+        self.assertIn("Main.bat", status)
+        self.assertTrue(ui.update_dialog["later"].instate(["!disabled"]))
+
+    def test_nothing_closes_while_it_is_updating(self):
+        """A restart out of nowhere, or a ZIP copied halfway when the window goes, is worse
+        than a few seconds of waiting."""
+        ui = self.offered()
+        with patch.object(app.threading, "Thread"):
+            ui.update_dialog["now"].invoke()
+        top = ui.update_dialog["top"]
+        top.tk.call(top.protocol("WM_DELETE_WINDOW"))           # the dialog's X
+        ui._close_update_dialog()                                # Escape, Later
+        with patch.object(ui.worker, "shutdown") as shutdown:
+            ui._on_close()                                       # the main window's X
+        shutdown.assert_not_called()
+        self.assertTrue(top.winfo_exists())
+        # Once it has failed, both close again.
+        with patch.object(app.webbrowser, "open"):
+            ui._handle_event("updated", "git refused")
+        top.tk.call(top.protocol("WM_DELETE_WINDOW"))
+        self.assertFalse(top.winfo_exists())
+
+    def test_main_looks_for_a_new_version_unless_told_not_to(self):
+        class Window:
+            def __init__(self):
+                self.later = []
+
+            def geometry(self, value):
+                pass
+
+            def after(self, ms, func):
+                self.later.append((ms, func.__name__))
+
+            def mainloop(self):
+                pass
+
+            def _check_for_update(self):
+                pass
+        opened = []
+
+        def window():
+            opened.append(Window())
+            return opened[-1]
+        with patch.object(app.ctypes.windll.shcore, "SetProcessDpiAwareness", lambda value: 0):
+            app.main(window, [])
+            app.main(window, ["--geometry", "+0+0", "--no-update-check"])
+        self.assertEqual([w.later for w in opened], [[(1000, "_check_for_update")], []])
+
+    def test_a_failed_update_shows_why_and_opens_the_release_page(self):
+        ui = self.offered()
+        for button in ("now", "later"):
+            ui.update_dialog[button].configure(state="disabled")      # as while it was updating
+        with patch.object(app.webbrowser, "open") as browser, patch("launcher.launch") as launch:
+            ui._handle_event("updated", "error: Your local changes to the following files would be "
+                                        "overwritten by merge")
+        browser.assert_called_once_with(self.NEWEST["url"])
+        launch.assert_not_called()
+        self.assertIn("would be overwritten", ui.update_dialog["status"].cget("text"))
+        self.assertTrue(ui.update_dialog["later"].instate(["!disabled"]))
+
+    def test_a_long_reason_is_cut_short_in_the_dialog(self):
+        """git can list hundreds of files; the dialog must keep its buttons on the screen."""
+        ui = self.offered()
+        reason = "error: Your local changes would be overwritten by merge:\n" + "\n".join(
+            f"\tapp/module_{i}.py" for i in range(300))
+        with patch.object(app.webbrowser, "open"):
+            ui._handle_event("updated", reason)
+        shown = ui.update_dialog["status"].cget("text")
+        self.assertIn("would be overwritten", shown)
+        self.assertLess(len(shown), 700)
+        self.assertLessEqual(len(shown.splitlines()), 9)
+
+    def test_update_now_waits_until_watching_is_stopped(self):
+        """The restart would end the watch, and the new window starts with watching off: an
+        update before bed must not leave the night unwatched."""
+        ui = self.offered()
+        ui.state_info = dict(ui.state_info, state="MONITORING")
+        with patch.object(app.threading, "Thread") as thread:
+            ui.update_dialog["now"].invoke()
+        thread.assert_not_called()
+        self.assertEqual(ui.update_dialog["status"].cget("text"), ui._T("dlg_update_stop_first"))
+        self.assertTrue(ui.update_dialog["now"].instate(["!disabled"]))
+
+    def test_the_dialog_leaves_the_keyboard_where_it_was(self):
+        """It opens unasked while the user may be typing: a space must not start the update.
+        (A hidden test window never holds the keyboard, so the request itself is checked.)"""
+        with patch.object(tk.Misc, "focus_set", autospec=True) as focus:
+            dialog = self.offered().update_dialog
+        self.assertNotIn(dialog["now"], [call.args[0] for call in focus.call_args_list])
+
+
 if __name__ == "__main__":
     unittest.main()

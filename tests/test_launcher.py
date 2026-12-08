@@ -80,8 +80,9 @@ class LaunchTests(unittest.TestCase):
                 patch.object(launcher, "work_area", return_value=(0, 0, 2560, 1392)):
             launcher.launch_tile(launcher.TILES[2])
             launcher.launch_tile(launcher.TILES[0])
+        # Both at once: one look for a new version is enough, Claude's (8.12).
         self.assertEqual(calls, [("claude_auto_continue.py", ("--geometry", "+412+141")),
-                                 ("chatgpt_auto_continue.py", ("--geometry", "+1288+141")),
+                                 ("chatgpt_auto_continue.py", ("--geometry", "+1288+141", "--no-update-check")),
                                  ("chatgpt_auto_continue.py", ())])
 
     def test_a_program_already_open_is_brought_forward_not_started_again(self):
@@ -94,7 +95,7 @@ class LaunchTests(unittest.TestCase):
                 patch.object(launcher, "work_area", return_value=(0, 0, 2560, 1392)):
             launcher.launch_tile(launcher.TILES[2])
             launcher.launch_tile(launcher.TILES[1])
-        self.assertEqual(calls, [("chatgpt_auto_continue.py", ("--geometry", "+1288+141"))])
+        self.assertEqual(calls, [("chatgpt_auto_continue.py", ("--geometry", "+1288+141", "--no-update-check"))])
         self.assertEqual(forward, [55, 55])
 
     def test_gui_programs_start_without_a_console(self):
