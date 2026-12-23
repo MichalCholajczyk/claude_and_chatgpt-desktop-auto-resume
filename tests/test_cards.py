@@ -652,12 +652,24 @@ def started_row(bar, title, subtitle="", status=""):
     return row
 
 
+def started_row_19(bar, title, subtitle="", status=""):
+    """The same row in Claude 19 (23.12): a link whose name ends with the state, and the state
+    a plain text after the title and that line, with no status bar."""
+    row = node(parent=bar)
+    link = node(" ".join(filter(None, (title, subtitle, status))), "HyperlinkControl", row)
+    texts = node(parent=link)
+    for text in filter(None, (title, subtitle, status)):
+        node(text, "TextControl", texts)
+    node("More options for " + title, "ButtonControl", node(parent=row))
+    return row
+
+
 class WindowUI:
     """A Claude window read again on every scan: `rows` are the sidebar rows under the
     conversations of `open`, each (title, subtitle, status)."""
 
-    def __init__(self):
-        self.open, self.rows = [], []
+    def __init__(self, draw_row=started_row):
+        self.open, self.rows, self.draw_row = [], [], draw_row
 
     def snapshot(self):
         root = node()
@@ -665,9 +677,9 @@ class WindowUI:
             pane(title, parent=root)
         bar = node("Sidebar", parent=root)
         for title in self.open:
-            started_row(bar, title)
+            self.draw_row(bar, title)
         for row in self.rows:
-            started_row(bar, *row)
+            self.draw_row(bar, *row)
         return root
 
 
@@ -678,12 +690,13 @@ class StartedElsewhereTests(unittest.TestCase):
     waited for an answer that nobody gave."""
     PARENT, CHILD = "Historia ćwiczeń i skala RIR", "RIR podopiecznych w widokach trenera"
     FROM_PARENT = "Started by Claude from " + PARENT
+    DRAW_ROW = staticmethod(started_row)
 
     def setUp(self):
         self.worker = app.MonitorWorker(queue.Queue(), dict(app.DEFAULT_CONFIG))
         self.logged = []
         self.worker.log = lambda key, level="info", **kw: self.logged.append(self.worker.t(key, **kw))
-        self.window = WindowUI()
+        self.window = WindowUI(self.DRAW_ROW)
         self.window.open = [self.PARENT]
         self.engine = SessionEngine(self.worker, self.window, quota=FakeQuota())
         self.scanned = []
@@ -818,6 +831,23 @@ class StartedElsewhereTests(unittest.TestCase):
         self.engine.reset()                                                # Start: a new run
         self.scan()
         self.assertEqual(self.watching()[1], ["code:" + self.PARENT, "code:" + self.CHILD])
+
+
+class StartedElsewhere19Tests(StartedElsewhereTests):
+    """The same rules hold for the sidebar rows of Claude 19 (23.12)."""
+    DRAW_ROW = staticmethod(started_row_19)
+
+    def test_one_awaiting_input_before_watching_began_is_watched_too(self):
+        self.child(status="Awaiting input")
+        self.scan()
+        self.assertEqual(self.watching()[1], ["code:" + self.PARENT, "code:" + self.CHILD])
+
+    def test_what_is_no_unfinished_work_is_left_alone(self):
+        self.child(status="Something went wrong")               # may have stopped days ago
+        self.child(status="Cloud", title="W chmurze")           # where it runs, not its state
+        self.child(status="", title="Running")                  # its title only
+        self.scan(3)
+        self.assertEqual(self.watching(), ("open", []))
 
 
 class CardOptionsTests(unittest.TestCase):

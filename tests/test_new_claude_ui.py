@@ -2,6 +2,7 @@
 program has to read differently. Every tree here copies a measured one; nothing touches a
 real window."""
 import _ctypes
+import contextlib
 import datetime as dt
 import importlib.util
 import json
@@ -17,8 +18,9 @@ from unittest.mock import Mock, patch
 import claude_auto_continue as app
 from quota_log import QuotaLog
 from session_automation import (ClaudeUI, SessionEngine, SessionState, WindowHidden, allow_name, discover,
-                                final_limit_card, last_reply_text, permission_in, question_in, signals)
-from .test_sessions import LIMIT_CARD, FakeQuota, message, node, pane
+                                final_limit_card, last_reply_text, permission_in, question_in, signals,
+                                usage_meter)
+from .test_sessions import FIVE_HOUR_CARD, LIMIT_CARD, NESTED_REPORT, FakeQuota, message, node, pane
 from .test_support import calm_desk
 
 
@@ -487,6 +489,24 @@ class LongTurnTests(unittest.TestCase):
         entry(self.entries, "Retried: the tests pass now.")
         self.assertFalse(final_limit_card(self.pane, app.parse_reset_time)[0])
 
+    def test_the_turns_actions_in_a_row_of_their_own_leave_the_card_in_force(self):
+        # 23.12 (Claude 19.39161): "Show message actions" left the card for an entry of its
+        # own under it, and the conversation stayed blocked all night.
+        for name, kind in FIVE_HOUR_CARD[:-1]:
+            node(name, kind, self.last)
+        report = node(parent=self.entries)
+        for name, kind in NESTED_REPORT:
+            node(name, kind, report)
+        node("Show message actions", "ButtonControl", node(parent=self.entries))
+        self.assertEqual(final_limit_card(self.pane, app.parse_reset_time), (True, None))
+
+    def test_a_reply_above_the_actions_row_makes_the_card_history(self):
+        for name, kind in FIVE_HOUR_CARD[:-1]:
+            node(name, kind, self.last)
+        entry(self.entries, "Retried: the tests pass now.")
+        node("Show message actions", "ButtonControl", node(parent=self.entries))
+        self.assertFalse(final_limit_card(self.pane, app.parse_reset_time)[0])
+
     def test_the_marker_at_the_end_of_a_long_reply_is_read(self):
         entry(self.entries, "HANDOVER READY 20261015-130000: C:\\work\\.handover\\HANDOVER-20261015-130000.md")
         self.assertIn("HANDOVER READY 20261015-130000", last_reply_text(self.pane))
@@ -623,6 +643,49 @@ class UsageBarTests(unittest.TestCase):
             rows = app.MonitorWorker._parse_usage_rows(object())
         self.assertEqual((rows["5h"]["pct"], rows["weekly"]["pct"]), (18, 30))
         self.assertIn("reset", rows["5h"])
+
+
+class SidebarMeterTests(unittest.TestCase):
+    """23.12 (Claude 19.39161): the usage meter sits beside the account's name at the foot of
+    the sidebar, one for the whole window, and no longer under each conversation."""
+
+    def setUp(self):
+        self.window = node()
+        self.bar = node("Sidebar", parent=self.window)
+        self.pane = pane("SEO dla strony", parent=self.window)
+
+    def meter(self, name):
+        button = node(name, "ButtonControl", self.bar)
+        button.rect = (1589, 1355, 1617, 1383)
+
+    def test_the_meter_in_the_sidebar_is_read(self):
+        self.meter("Usage: Weekly · all models: 45%, Resets Mon 5:00 PM")
+        meter = usage_meter(self.pane, app.parse_reset_time)
+        self.assertEqual((meter["pct"], meter["context"]), (45, None))
+        self.assertEqual((meter["reset"].weekday(), meter["reset"].hour), (0, 17))
+
+    def test_a_conversation_named_like_the_meter_is_not_it(self):
+        node("Usage: 100% test coverage", "ButtonControl", self.bar).rect = (1289, 485, 1615, 517)
+        self.assertIsNone(usage_meter(self.pane, app.parse_reset_time)["pct"])
+        self.meter("Usage: Weekly · all models: 45%, Resets Mon 5:00 PM")
+        self.assertEqual(usage_meter(self.pane, app.parse_reset_time)["pct"], 45)
+
+    def test_the_panel_opens_from_the_sidebar_when_the_conversation_has_no_meter(self):
+        w, clicked = worker(), []
+        w.hwnd, window, split = 5, object(), object()
+        w.guard = types.SimpleNamespace(user_busy=lambda: False, sending=contextlib.nullcontext)
+        button = types.SimpleNamespace(IsOffscreen=False, IsEnabled=True, Click=lambda **kw: clicked.append(True))
+        user32 = types.SimpleNamespace(GetForegroundWindow=lambda: 5, GetCursorPos=lambda p: 1,
+                                       SetCursorPos=lambda x, y: 1)
+        rows = {"5h": {"pct": 100}}
+        with patch.object(w, "_find_usage_button", lambda scope: button if scope is window else None), \
+                patch.object(w, "_focus_window"), patch.object(w, "_wake_accessibility"), \
+                patch.object(w, "_find_usage_panel", return_value=object()), \
+                patch.object(w, "_parse_usage_rows", return_value=rows), \
+                patch.object(app, "user32", user32), patch.object(app.time, "sleep"), \
+                patch.object(app.auto, "SendKeys"):
+            self.assertEqual(w._read_usage_panel(window, meter_scope=split), (rows, True))
+        self.assertEqual(clicked, [True])
 
 
 class PaceWarningTests(unittest.TestCase):

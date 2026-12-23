@@ -906,7 +906,9 @@ class MonitorWorker(threading.Thread):
     def _read_usage_panel(self, win, meter_scope=None):
         """Open the usage popover, read the per-limit rows, close it and restore
         the mouse cursor. Returns (rows, ok)."""
-        btn = self._find_usage_button(meter_scope if meter_scope is not None else win)
+        # Since Claude 19 one meter in the sidebar serves the whole window (23.12): in a split
+        # view it lies outside the conversation's own part.
+        btn = (meter_scope is not None and self._find_usage_button(meter_scope)) or self._find_usage_button(win)
         if not btn:
             return {}, False
         if self.guard.user_busy():
@@ -2147,6 +2149,16 @@ class App(tk.Tk):
             parts.append(self._T("usage_5h_reset", reset=f"{h5['reset']:%a %H:%M}"))
         self.lbl_reset_seen.config(text="  ·  ".join(parts))
 
+    def _zero_reset_usage(self, now):
+        """A limit that has reset starts from zero: its last reading is from before, and the
+        next one may be hours away (23.12: "5-hour limit 100%" stood there till the morning)."""
+        rows = self.usage.get("rows", {})
+        over = [name for name, row in rows.items() if row.get("reset") and row["reset"] <= now]
+        for name in over:
+            rows[name] = dict(pct=0, left=100)
+        if over:
+            self._render_usage()
+
     def _start_seconds_left(self):
         until = self.state_info.get("start_until")
         return max(0, math.ceil((until - dt.datetime.now()).total_seconds())) if until else 0
@@ -2232,6 +2244,7 @@ class App(tk.Tk):
         elif st == "VERIFY":
             self.lbl_clock.config(text=f"{now:%H:%M:%S}", fg=t["blue"])
 
+        self._zero_reset_usage(now)
         self._update_caption()
         self._draw_progress()
         self.after(250, self._tick_ui)

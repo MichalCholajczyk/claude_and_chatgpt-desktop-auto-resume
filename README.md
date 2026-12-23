@@ -309,9 +309,10 @@ wrap-up copies Claude's own summary into the project's `.handover` folder.
 - **Reading the window.** Windows UI Automation, through the `uiautomation` package.
   Chromium apps build this view only when asked, so the tool wakes it first; a window
   that still shows nothing counts as unread, never as "no conversations".
-- **The 5-hour limit.** The meter in Claude's bottom bar shows the highest of all your
-  limits, so when it is full the tool opens the usage panel and reads the **Session
-  limit** row (not too often, so the panel doesn't keep flashing).
+- **The 5-hour limit.** Claude's usage meter (the circle beside your account name, in older
+  versions under the conversation) shows the highest of all your limits, so when it is
+  full the tool opens the usage panel and reads the **5-hour limit** row (not too often,
+  so the panel doesn't keep flashing).
 - **The reset time** comes from the notice, the usage meter and the time Claude Code logs
   for rejected requests; the latest future time wins. With no time at all it waits until
   the notice is gone, at most 5 hours.

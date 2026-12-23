@@ -46,6 +46,7 @@ LIMIT_HEADLINE = re.compile(r"(?:usage|session|weekly|5-hour|(?:claude\s+)?(?:op
 # session", a button with the session's title and one with both; several as "Received 2 messages".
 NESTED_REPORT = "Message from nested session"
 RECEIVED = re.compile(r"^Received \d+ messages?$")
+TURN_ACTIONS = "Show message actions"      # the button under a turn, "… for Claude responded: …" too
 CARD_ACTIONS = {"try again", "view details", "hide details"}
 STOP_LABELS = {"stop", "stop response", "stop generating", "zatrzymaj"}
 # The sidebar button that starts a conversation, and how long its title may take.
@@ -91,9 +92,10 @@ BESIDE = {"chat messages", "sidebar", "session details", "artifacts"}
 # as a region of its own, holding Claude's own cards too: a stopped preview says "Nothing
 # listening on localhost:5173" over a "Retry" (4.29).
 LANDMARKS = {"region", "complementary"}
-# What a row's status bar says of a session that needs no watching: nothing, or a finished
-# turn nobody has read yet (20.10). "Running" and "Needs input" are the other kinds.
-SETTLED = {"", "unread response"}
+# What a sidebar row says of a session that still runs or waits for you (20.10; "Awaiting
+# input" since Claude 19, 23.12). Anything else is no reason to watch it: "Unread response" of a
+# finished turn, "Something went wrong" of one that may have stopped days ago, or "Cloud".
+UNFINISHED = {"running", "needs input", "awaiting input"}
 USAGE_METER = re.compile(r"usage\s*[:,]", re.I)
 # The context part of the meter ("Context 195.8k / 1M (20%)", or just "context 20%" in
 # older builds) is not a plan limit: its own percentage must never be read as a used-up
@@ -281,13 +283,11 @@ def started_from(row):
     return None
 
 
-def row_status(row):
-    """What a sidebar row's status bar says beside the title (20.10): "Running", "Needs
-    input", "Unread response", or "" when it says nothing."""
-    for bar in row.walk():
-        if bar.type == "StatusBarControl":
-            return next((n.name.strip() for n in bar.walk() if n.type == "TextControl" and n.name.strip()), "")
-    return ""
+def unfinished(row):
+    """True while a sidebar row says that its session runs or waits for you. The state is a
+    text after the title, in a status bar (20.10) or, since Claude 19, without one (23.12)."""
+    texts = [n.name.strip().casefold() for n in row.walk() if n.type == "TextControl"]
+    return any(text in UNFINISHED for text in texts[1:])       # the first one is the title
 
 
 def question_in(pane):
@@ -524,7 +524,7 @@ def nested_report(entry):
     """True for a transcript entry that holds nothing but nested sessions' reports."""
     names = [n.name.strip() for n in entry.walk() if n is not entry and n.name.strip()]
     titles = {name[len(NESTED_REPORT):].strip() for name in names if name.startswith(NESTED_REPORT + " ")}
-    return bool(titles) and all(name in titles or name.startswith((NESTED_REPORT, "Show message actions"))
+    return bool(titles) and all(name in titles or name.startswith((NESTED_REPORT, TURN_ACTIONS))
                                 or RECEIVED.match(name) for name in names)
 
 
@@ -536,9 +536,11 @@ def final_limit_card(pane, parse):
     Try again). Only the transcript's last entry counts: earlier cards stay after a resume,
     and after "Try again" the retried work follows the card without a message of yours.
     Reports of nested sessions don't count: they wait under the card for the next turn (8.12).
+    Nor does an entry with nothing but the turn's actions button, which closes the list (23.12).
     Returns (found, reset_or_None)."""
     turn = live_turn(pane)
-    entries = [e for e in (turn.children if turn is not None else ()) if any(n.name.strip() for n in e.walk())]
+    entries = [e for e in (turn.children if turn is not None else ())
+               if any(n.name.strip() and not n.name.startswith(TURN_ACTIONS) for n in e.walk())]
     while entries and nested_report(entries[-1]):
         entries.pop()
     if not entries:
@@ -625,13 +627,22 @@ def chat_settings(nodes):
 
 
 def meter_node(pane):
-    """The bottom-bar usage meter of this conversation, or None."""
-    return next((n for n in pane.ui_nodes() if n.type == "ButtonControl"
-                 and USAGE_METER.match(n.name)), None)
+    """The usage meter: the one in this conversation's bottom bar or, since Claude 19, the one
+    beside the account's name at the foot of the sidebar, for the whole window (23.12). None
+    without either."""
+    from claude_auto_continue import MonitorWorker
+    own = next((n for n in pane.ui_nodes() if n.type == "ButtonControl"
+                and USAGE_METER.match(n.name)), None)
+    if own is not None:
+        return own
+    window = [pane.root, *pane.root.ancestors()][-1]
+    # A conversation called "Usage: …" has a button in the sidebar too, as wide as the list.
+    return next((n for n in window.walk() if n.type == "ButtonControl" and USAGE_METER.match(n.name)
+                 and n.rect[2] - n.rect[0] <= MonitorWorker.USAGE_METER_MAX_W and n.inside("sidebar")), None)
 
 
 def usage_meter(pane, parse):
-    """Highest plan percentage, reset time and context reading from the bottom-bar
+    """Highest plan percentage, reset time and context reading from the usage
     meter, e.g. "Usage: Context 195.8k / 1M (20%), 45% of 5-hour limit, Resets at
     9:30 AM" or "Usage, Weekly · all models: 19%, Resets Mon 6:00 PM"."""
     meter = meter_node(pane)
@@ -1496,7 +1507,7 @@ class SessionEngine:
         self.last_scan_error = ""
         self.started = 0            # sessions started from cards since watching began
         self.watched = []           # the conversations of the last scan
-        self.offshoots = {}         # sidebar sessions started from another: key -> (its key, status)
+        self.offshoots = {}         # sidebar sessions started from another: key -> (its key, unfinished?)
         self.known = None           # ...those listed when watching began, and since
         self.followed = set()       # sessions this run began to watch by itself
 
@@ -1510,7 +1521,7 @@ class SessionEngine:
         for entry in entries:
             parent = started_from(entry["node"])
             if parent:
-                self.offshoots[entry["key"]] = (key_for(entry["kind"], parent), row_status(entry["node"]))
+                self.offshoots[entry["key"]] = (key_for(entry["kind"], parent), unfinished(entry["node"]))
         previous = self.catalog
         self.catalog = {}
         # Follow Claude's current sidebar order instead of first-discovery order.
@@ -1858,10 +1869,10 @@ class SessionEngine:
         fresh = set() if self.known is None else self.offshoots.keys() - self.known
         self.known = (self.known or set()) | self.offshoots.keys()
         followed = False
-        for key, (parent, status) in self.offshoots.items():
+        for key, (parent, at_work) in self.offshoots.items():
             if key in self.followed or key in self.watched or parent not in self.watched:
                 continue
-            if key in fresh or status.casefold() not in SETTLED:
+            if key in fresh or at_work:
                 self.watch_too(parent, key)
                 followed = True
         return followed

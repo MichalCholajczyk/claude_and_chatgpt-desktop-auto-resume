@@ -1,5 +1,6 @@
 """Tk integration checks with the automation worker disabled."""
 import ast
+import datetime as dt
 import json
 import os
 import queue
@@ -442,6 +443,20 @@ class AppUITests(unittest.TestCase):
         for name in ("lbl_quiet", "lbl_threshold", "lbl_plan_folder"):
             self.assertTrue(getattr(self.ui, name).cget("text"), name)
         self.assertIn("30", self.ui.lbl_plan.cget("text"))
+
+    def test_a_limit_starts_from_zero_once_it_has_reset(self):
+        # 23.12: "5-hour limit 100%, resets Wed 04:20" still stood there at 06:48.
+        now = dt.datetime.now()
+        self.ui._handle_event("usage", {"rows": {
+            "5h": {"pct": 100, "reset": now + dt.timedelta(hours=1)},
+            "weekly": {"pct": 44, "reset": now + dt.timedelta(days=5)}}})
+        self.ui._tick_ui()
+        self.assertIn("100%", self.ui.lbl_used.cget("text"))
+        self.ui.usage["rows"]["5h"]["reset"] = now - dt.timedelta(seconds=1)
+        self.ui._tick_ui()
+        self.assertIn(" 0%", self.ui.lbl_used.cget("text"))
+        self.assertEqual(self.ui.lbl_reset_seen.cget("text"), "")
+        self.assertIn("44%", self.ui.lbl_plan.cget("text"))
 
     def test_threshold_field_is_saved_and_a_bad_value_is_kept_out(self):
         self.ui.var_threshold.set("70%")
