@@ -66,6 +66,10 @@ OPEN_READS = 10
 # spell them out. The allow buttons in order of preference.
 KEY_HINTS = re.compile(r"(?:\s*(?:\d+|ctrl|shift|alt|esc|enter|return|[⏎↵⌘⇧⌃⌥+]))+\s*$", re.I)
 ALLOW = ("always allow", "allow once")
+# The card of a plugin's or connector's server (Claude 19, 24.12): "<server> requests your
+# input", its message, then "Decline" and "Submit" (and "Later" when a task asks).
+INPUT_REQUEST = re.compile(r"\brequests your input$")
+READ_ONLY = {"TextControl", "GroupControl", "ImageControl", "StatusBarControl"}
 # The box a turn ends with (16.10) holds its buttons in this group. A button may be one of
 # the app's own actions instead of an answer: those act outside the conversation (git,
 # GitHub, archiving, new sessions) and stay with the person. Their labels were never
@@ -460,6 +464,36 @@ def permission_in(pane):
                     once=next(iter(found["allow once"]), None),
                     title=" ".join(title.split()) or next(iter(texts), ""),
                     fingerprint=hashlib.sha256(identity.encode()).hexdigest())
+    return input_request_in(pane)
+
+
+def input_request_in(pane):
+    """A server's yes-or-no card, "Decline" / "Submit" (24.12), as a permission. Nothing
+    around it has a name, so the card is all that stands between its heading and "Submit".
+    A server may also ask for details there: a card with anything to fill in, or with any
+    other button, is left to the person."""
+    turn = live_turn(pane)
+    for nodes in (pane.ui_nodes(), list(turn.walk()) if turn is not None else []):
+        start = max((i for i, n in enumerate(nodes) if n.type == "TextControl"
+                     and INPUT_REQUEST.search(n.name.strip())), default=None)
+        if start is None:
+            continue
+        end = next((i for i, n in enumerate(nodes) if i > start and n.type == "ButtonControl"
+                    and button_label(n).casefold() == "submit"), None)
+        if end is None:
+            continue
+        nodes = nodes[start:end + 1]
+        buttons = [n for n in nodes if n.type == "ButtonControl"]
+        labels = [button_label(n).casefold() for n in buttons]
+        if (labels.count("decline") != 1 or not set(labels) <= {"decline", "later", "submit"}
+                or any(n.type not in READ_ONLY for n in nodes if n not in buttons)):
+            continue
+        in_buttons = {n for b in buttons for n in b.walk()}
+        texts = [" ".join(n.name.split()) for n in nodes
+                 if n.type == "TextControl" and n.name.strip() and n not in in_buttons]
+        return dict(card=Node("", "GroupControl", children=nodes), always=None, once=None, submit=buttons[-1],
+                    title=" — ".join(texts),
+                    fingerprint=hashlib.sha256("\n".join([*texts, *labels]).encode()).hexdigest())
     return None
 
 
@@ -1306,9 +1340,14 @@ class ClaudeUI:
 
     def approve(self, key, card):
         """Allow a live permission card: "Always allow" when it is offered, else "Allow
-        once"; never "Deny". Invoke first — it needs neither the focus nor the mouse —
-        and a real click only when Claude ignored it. Returns "always" or "once"."""
-        choice = "always" if card["always"] else "once"
+        once", or "Submit" on a server's card; never "Deny" or "Decline". Invoke first — it
+        needs neither the focus nor the mouse — and a real click only when Claude ignored
+        it. Returns "always", "once" or "submit", None when the card went away by itself."""
+        choice = next(c for c in ("always", "once", "submit") if card.get(c))
+        if self.reveal(card[choice]):
+            card = self._same_permission(key, card["fingerprint"])
+            if card is None:
+                return None
         if self.invoke(card[choice]) and self._permission_gone(key, card["fingerprint"]):
             return choice
         current = self._same_permission(key, card["fingerprint"])
@@ -1409,7 +1448,8 @@ class ClaudeUI:
 
     def permission_waiting(self):
         """Cheap check between scans: a native search (~30 ms) for a button named like
-        the permission card's allow buttons. Only a hit is worth reading the window."""
+        the permission card's allow buttons, or "Decline" (a question has a "Submit" too).
+        Only a hit is worth reading the window."""
         from claude_auto_continue import auto
         import uiautomation.uiautomation as core
         win = self.worker._get_window()
@@ -1418,9 +1458,11 @@ class ClaudeUI:
         uia = core._AutomationClient.instance().IUIAutomation
         condition = uia.CreateAndCondition(
             uia.CreatePropertyCondition(auto.PropertyId.ControlTypeProperty, auto.ControlType.ButtonControl),
-            uia.CreatePropertyConditionEx(auto.PropertyId.NameProperty, "allow", 3))   # any case, substring
+            uia.CreateOrCondition(*(uia.CreatePropertyConditionEx(auto.PropertyId.NameProperty, word, 3)
+                                    for word in ("allow", "decline"))))              # any case, substring
         found = win.Element.FindAll(4, condition)                                    # all descendants
-        return any(allow_name(found.GetElement(i).CurrentName or "") for i in range(found.Length))
+        names = [found.GetElement(i).CurrentName or "" for i in range(found.Length)]
+        return any(allow_name(name) or name.strip().casefold() == "decline" for name in names)
 
     def _same_permission(self, key, fingerprint):
         pane = self.resolve(key, navigate=False)

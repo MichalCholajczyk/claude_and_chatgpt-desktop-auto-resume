@@ -198,6 +198,10 @@ STRINGS["en"].update({
         "When Claude stops to ask for permission — e.g. “Allow Claude to fetch …?” or “Allow "
         "Claude to run …?” in “Accept edits” mode — the program clicks “Always allow” within a "
         "few seconds, or “Allow once” when that’s the only choice. It never clicks “Deny”.\n\n"
+        "It also clicks “Submit” (never “Decline”) when a plugin or connector “requests your "
+        "input” with a plain yes-or-no question. Careful: such a question may confirm something "
+        "that can’t be undone, e.g. deleting data from a database. A request with fields to "
+        "fill in is left to you.\n\n"
         "“Always allow” saves a lasting rule in Claude’s settings, so the same request won’t ask "
         "again. Works only in the conversations you watch and with “Send automatically” on. "
         "Each click is written to the log."),
@@ -215,6 +219,7 @@ STRINGS["en"].update({
     "waiting_api": "Server error — retry scheduled",
     "approach_submitted": "Recommended approach submitted", "resumed": "Block cleared",
     "permission_always": "Clicked Always allow — {title}", "permission_once": "Clicked Allow once — {title}",
+    "permission_submit": "Clicked Submit — {title}",
     "permanent_error": "Account / access error — manual action required", "retry_limit": "Retry limit reached — stop/start to rearm",
     "alert_only": "Alert only — automatic sending is off", "retry": "Clicked Try again", "message": "Sent configured message",
     "cleared": "Error cleared", "busy": "Claude is already working",
@@ -271,6 +276,9 @@ STRINGS["pl"].update({
         "Gdy Claude zatrzymuje się i prosi o zgodę — np. „Allow Claude to fetch …?” albo „Allow "
         "Claude to run …?” w trybie „Accept edits” — program w ciągu kilku sekund klika „Always "
         "allow”, a gdy go nie ma, „Allow once”. Nigdy nie klika „Deny”.\n\n"
+        "Klika też „Submit” (nigdy „Decline”), gdy wtyczka albo konektor pyta tylko o zgodę "
+        "(„… requests your input”). Uwaga: takie pytanie może potwierdzać coś, czego nie da się "
+        "cofnąć, np. usunięcie danych z bazy. Prośby z polami do wypełnienia zostawia Tobie.\n\n"
         "„Always allow” zapisuje trwałą regułę w ustawieniach Claude, więc takie samo pytanie już "
         "nie wróci. Działa tylko w pilnowanych rozmowach i z włączonym „Wysyłaj automatycznie”. "
         "Każde kliknięcie trafia do dziennika."),
@@ -288,6 +296,7 @@ STRINGS["pl"].update({
     "waiting_api": "Błąd serwera — zaplanowano próbę",
     "approach_submitted": "Wysłano rekomendowane podejście", "resumed": "Blokada ustąpiła",
     "permission_always": "Kliknięto Always allow — {title}", "permission_once": "Kliknięto Allow once — {title}",
+    "permission_submit": "Kliknięto Submit — {title}",
     "permanent_error": "Błąd konta / dostępu — potrzebne działanie użytkownika", "retry_limit": "Wyczerpano próby — zatrzymaj i uruchom czuwanie ponownie",
     "alert_only": "Tylko alarm — automatyczna wysyłka wyłączona", "retry": "Kliknięto Try again", "message": "Wysłano ustawioną wiadomość",
     "cleared": "Błąd ustąpił", "busy": "Claude już pracuje",

@@ -10,7 +10,7 @@ import claude_auto_continue as app
 import session_automation
 from session_automation import (ClaudeUI, SessionEngine, SessionState, allow_name, button_label,
                                 permission_in, signals)
-from .test_sessions import NOW, FakeQuota, FixtureUI, claude_question, node, observed, pane
+from .test_sessions import NOW, FakeQuota, FixtureUI, claude_question, message, node, observed, pane
 from .test_support import calm_desk
 
 
@@ -46,6 +46,55 @@ def permission_card(p, labels=("Deny", "Always allow", "More allow options", "Al
             node(str(number), "TextControl", button)
         buttons[label] = button
     return card, buttons
+
+
+def input_request(p, field=None):
+    """The card of a plugin's or connector's server, "Decline" / "Submit" (24.12, from a
+    screenshot and the code of Claude 19.56994): in the last message, between other things,
+    with nothing around it that has a name. A server may ask for details in it: `field`."""
+    turn = message(p, 2, ("Received 6 messages", "ButtonControl"),
+                   ("plugin:supabase:supabase requests your input", "TextControl"),
+                   ("From a plugin", "TextControl"))
+    node("This SQL includes destructive operations (DROP, DELETE).\nApply the migration to project abc?",
+         "TextControl", node(parent=turn))
+    if field:
+        node("Project name", field, node(parent=turn))
+    buttons = {}
+    for label in ("Decline", "Submit"):
+        buttons[label] = node(label, "ButtonControl", turn)
+        node(label, "TextControl", buttons[label])
+    node("Needs your input", "TextControl", turn)
+    node("Show message actions", "ButtonControl", turn)
+    return turn, buttons
+
+
+class InputRequestTests(unittest.TestCase):
+    def test_a_yes_or_no_card_is_a_permission(self):
+        p = pane()
+        _, buttons = input_request(p)
+        found = permission_in(p)
+        self.assertIs(found["submit"], buttons["Submit"])
+        self.assertEqual(found["title"], "plugin:supabase:supabase requests your input — From a plugin — This SQL "
+                         "includes destructive operations (DROP, DELETE). Apply the migration to project abc?")
+
+    def test_a_card_with_something_to_fill_in_is_left_to_the_person(self):
+        for field in ("EditControl", "ComboBoxControl", "CheckBoxControl", "RadioButtonControl", "ButtonControl"):
+            with self.subTest(field=field):
+                p = pane()
+                input_request(p, field)
+                self.assertIsNone(permission_in(p))
+
+    def test_other_servers_requests_have_other_fingerprints(self):
+        first, second = pane(), pane()
+        input_request(first)
+        turn, _ = input_request(second)
+        next(n for n in turn.walk() if n.name.startswith("This SQL")).name = "Delete the branch?"
+        self.assertNotEqual(permission_in(first)["fingerprint"], permission_in(second)["fingerprint"])
+
+    def test_words_about_such_a_card_are_not_one(self):
+        p = pane()
+        message(p, 2, ("The server requests your input", "TextControl"), ("Submit", "ButtonControl"))
+        self.assertIsNone(permission_in(p))
 
 
 class PermissionCardTests(unittest.TestCase):
@@ -145,6 +194,12 @@ class PermissionPolicyTests(unittest.TestCase):
         self.assertEqual(self.ui.calls, [("approve", "code:A", "f")])
         self.assertEqual(self.logged, ["A: Clicked Always allow — " + FETCH])
 
+    def test_logs_what_was_submitted(self):
+        self.worker.cfg["auto_permissions"] = True
+        self.ui.approve = lambda key, card: "submit"
+        self.engine.step("code:A", SessionState(), self.card, NOW)
+        self.assertEqual(self.logged, ["A: Clicked Submit — " + FETCH])
+
     def test_send_automatically_off_blocks_approvals(self):
         self.worker.cfg.update(auto_permissions=True, auto_send=False)
         self.engine.step("code:A", SessionState(), self.card, NOW)
@@ -184,8 +239,9 @@ class ApproveTests(unittest.TestCase):
 
     def show(self, labels=("Deny", "Always allow", "Allow once"), accepts=("invoke", "click")):
         """Put a card on screen whose buttons react to the given kinds of press."""
-        card, buttons = permission_card(self.pane, labels)
+        return self.react(*permission_card(self.pane, labels), accepts)
 
+    def react(self, card, buttons, accepts=("invoke", "click")):
         def press(kind, button):
             self.pressed.append((kind, button_label(button)))
             if kind in accepts and card in card.parent.children:
@@ -206,6 +262,22 @@ class ApproveTests(unittest.TestCase):
         card = self.show(("Deny", "Allow once"))
         self.assertEqual(self.ui.approve(self.pane.key, card), "once")
         self.assertEqual(self.pressed, [("invoke", "Allow once")])
+
+    def test_submit_on_a_servers_card(self):
+        card = self.react(*input_request(self.pane))
+        self.assertEqual(self.ui.approve(self.pane.key, card), "submit")
+        self.assertEqual(self.pressed, [("invoke", "Submit")])
+
+    def test_a_card_above_the_visible_part_is_scrolled_to_first(self):
+        # Claude shows its task list under the card, which pushes it up.
+        turn, buttons = input_request(self.pane)
+        card = self.react(turn, buttons)
+        control = buttons["Submit"].control
+        control.IsOffscreen = True
+        control.GetPattern = lambda _id: types.SimpleNamespace(
+            ScrollIntoView=lambda: setattr(control, "IsOffscreen", False))
+        self.assertEqual(self.ui.approve(self.pane.key, card), "submit")
+        self.assertEqual(self.pressed, [("invoke", "Submit")])
 
     def test_ignored_invoke_falls_back_to_a_real_click(self):
         card = self.show(accepts=("click",))
@@ -328,7 +400,7 @@ class FastCheckTests(unittest.TestCase):
         self.assertEqual(app.tr("pl", "auto_permissions"), "Automatycznie zatwierdzaj prośby o uprawnienia")
         for lang in ("en", "pl"):
             help_text = app.tr(lang, "auto_permissions_help")
-            for label in ("Always allow", "Allow once", "Deny"):
+            for label in ("Always allow", "Allow once", "Deny", "Submit", "Decline"):
                 self.assertIn(label, help_text)
 
     def test_the_chatgpt_window_does_not(self):

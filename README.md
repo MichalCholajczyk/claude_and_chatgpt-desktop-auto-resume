@@ -123,7 +123,7 @@ Everything is in the app window and saved to `auto_continue_config.json`, beside
 | Prefer “Try again” after a limit reset | Off | click Claude's **Try again** instead of sending the message |
 | Retry API and server errors | On | after a server error click **Try again** or send the message: up to 6 times, 30 s to 15 min apart, then **Needs attention** |
 | Answer approach questions automatically | Off | pick the answers marked *Recommended*; with none, ask Claude to choose |
-| Approve permission prompts automatically | Off | click **Always allow** (or **Allow once**), never **Deny** |
+| Approve permission prompts automatically | Off | click **Always allow** (or **Allow once**), never **Deny**; on a plugin's or connector's yes-or-no card click **Submit**, never **Decline** — that may confirm something irreversible, like deleting data. Cards with fields to fill in are left to you |
 | Accept the next step automatically | Off | click the main button of the box a turn ends with (*"Yes, go ahead"*), never *Commit*, *Create PR*, *Merge* or *Archive* |
 | Answer suggested new sessions automatically | Off, *Start* | answer a new-session card with *Start* or *Do it here*; at most 5 new sessions per run |
 | Hand the work over to a new conversation | Off | see [Handover](#handover-when-the-context-fills-up) |
